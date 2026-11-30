@@ -1,0 +1,57 @@
+name: Build overlay APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build and sign overlay
+        run: |
+          set -euo pipefail
+
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          PLAT=$(ls -d "$ANDROID_HOME"/platforms/android-[0-9]*/ | sort -V | tail -1)
+          JAR="${PLAT}android.jar"
+          echo "build-tools: $BT"
+          echo "android.jar: $JAR"
+
+          mkdir -p overlay/res/values
+
+          cat > overlay/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.marco.nosaeupgrade">
+              <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+              <overlay android:targetPackage="com.android.wifi.resources" />
+              <application android:hasCode="false" />
+          </manifest>
+          EOF
+
+          cat > overlay/res/values/config.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <bool name="config_wifiSaeUpgradeEnabled">false</bool>
+          </resources>
+          EOF
+
+          "$BT/aapt2" compile --dir overlay/res -o compiled.zip
+          "$BT/aapt2" link -o unsigned.apk -I "$JAR" \
+            --manifest overlay/AndroidManifest.xml compiled.zip
+          "$BT/zipalign" -f -p 4 unsigned.apk aligned.apk
+
+          keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
+            -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=nosae"
+
+          "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android \
+            --key-pass pass:android --out nosaeupgrade.apk aligned.apk
+          "$BT/apksigner" verify --verbose nosaeupgrade.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nosaeupgrade-apk
+          path: nosaeupgrade.apk
