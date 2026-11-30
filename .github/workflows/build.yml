@@ -1,4 +1,4 @@
-name: Build overlay APK
+name: Build KSU module
 
 on:
   workflow_dispatch:
@@ -9,15 +9,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Build and sign overlay
+      - name: Build overlay and module
         run: |
           set -euo pipefail
 
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           PLAT=$(ls -d "$ANDROID_HOME"/platforms/android-[0-9]*/ | sort -V | tail -1)
           JAR="${PLAT}android.jar"
-          echo "build-tools: $BT"
-          echo "android.jar: $JAR"
 
           mkdir -p overlay/res/values
 
@@ -26,7 +24,11 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.marco.nosaeupgrade">
               <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
-              <overlay android:targetPackage="com.android.wifi.resources" />
+              <overlay
+                  android:targetPackage="com.android.wifi.resources"
+                  android:targetName="WifiCustomization"
+                  android:isStatic="true"
+                  android:priority="8" />
               <application android:hasCode="false" />
           </manifest>
           EOF
@@ -47,11 +49,30 @@ jobs:
             -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=nosae"
 
           "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android \
-            --key-pass pass:android --out nosaeupgrade.apk aligned.apk
-          "$BT/apksigner" verify --verbose nosaeupgrade.apk
+            --key-pass pass:android --out NoSaeUpgrade.apk aligned.apk
+          "$BT/apksigner" verify --verbose NoSaeUpgrade.apk
 
-      - name: Upload APK
+          # Module
+          mkdir -p module/system/vendor/overlay
+          cp NoSaeUpgrade.apk module/system/vendor/overlay/
+
+          cat > module/module.prop <<'EOF'
+          id=nosae_wifi
+          name=No SAE Upgrade (WiFi)
+          version=1.0
+          versionCode=1
+          author=Marco
+          description=Overlay que desactiva config_wifiSaeUpgradeEnabled
+          EOF
+
+          cat > module/customize.sh <<'EOF'
+          set_perm_recursive $MODPATH/system/vendor/overlay 0 0 0755 0644 u:object_r:vendor_overlay_file:s0
+          EOF
+
+          (cd module && zip -r ../nosae_wifi.zip .)
+
+      - name: Upload module
         uses: actions/upload-artifact@v4
         with:
-          name: nosaeupgrade-apk
-          path: nosaeupgrade.apk
+          name: nosae_wifi
+          path: nosae_wifi.zip
